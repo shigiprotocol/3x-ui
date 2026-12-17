@@ -2,6 +2,8 @@ package aether
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"context"
 	"fmt"
 	"io"
@@ -165,10 +167,23 @@ func (m *Manager) startLocked(id string, in *instance, s Settings) error {
 	cmd := exec.CommandContext(context.Background(), binPath, s.Args()...)
 
 	// Aether runs psiphon-tunnel-core itself by name; make the bin folder
-	// discoverable and run from it so the core finds pt/ beside its binary.
+	// discoverable on PATH so the core finds pt/ beside its binary, regardless
+	// of the working directory each instance actually runs from.
 	binDir, _ := filepath.Abs(config.GetBinFolderPath())
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	cmd.Dir = binDir
+
+	// Psiphon stores its BoltDB datastore and notices file relative to the
+	// process working directory. Sharing binDir makes concurrent profiles
+	// contend for the same database lock. Hash the profile ID so even IDs
+	// containing path separators or traversal components cannot escape this
+	// per-profile data root; the stable path also preserves state on restart.
+	profileHash := sha256.Sum256([]byte(id))
+	runDir := filepath.Join(binDir, "aether-data", hex.EncodeToString(profileHash[:]))
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		in.lastErr = fmt.Sprintf("create aether run dir %s: %v", runDir, err)
+		return fmt.Errorf("%s", in.lastErr)
+	}
+	cmd.Dir = runDir
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

@@ -22,6 +22,8 @@ export const keys = {
   aether: {
     root: () => ['aether'] as const,
     status: () => ['aether', 'status'] as const,
+    // Lightweight profile list has a different response shape from full status.
+    profilesLite: () => ['aether', 'status', 'lite'] as const,
   },
   settings: {
     root: () => ['settings'] as const,
