@@ -172,18 +172,23 @@ func (m *Manager) startLocked(id string, in *instance, s Settings) error {
 	binDir, _ := filepath.Abs(config.GetBinFolderPath())
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Psiphon stores its BoltDB datastore and notices file relative to the
-	// process working directory. Sharing binDir makes concurrent profiles
-	// contend for the same database lock. Hash the profile ID so even IDs
-	// containing path separators or traversal components cannot escape this
-	// per-profile data root; the stable path also preserves state on restart.
-	profileHash := sha256.Sum256([]byte(id))
-	runDir := filepath.Join(binDir, "aether-data", hex.EncodeToString(profileHash[:]))
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
-		in.lastErr = fmt.Sprintf("create aether run dir %s: %v", runDir, err)
-		return fmt.Errorf("%s", in.lastErr)
+	// Keep the binary directory as the working directory for the normal
+	// Aether tunnel. Some Aether builds resolve runtime resources relative to
+	// the current directory; changing it can leave the SOCKS listener alive
+	// while tunnel establishment fails.
+	cmd.Dir = binDir
+
+	// Psiphon stores its BoltDB datastore and notices relative to the current
+	// working directory. Only Psiphon profiles need an isolated data root;
+	// otherwise concurrent profiles would contend for one database lock.
+	if s.Psiphon.enabled() {
+		runDir := profileDataDir(binDir, id)
+		if err := os.MkdirAll(runDir, 0o700); err != nil {
+			in.lastErr = fmt.Sprintf("create aether run dir %s: %v", runDir, err)
+			return fmt.Errorf("%s", in.lastErr)
+		}
+		cmd.Dir = runDir
 	}
-	cmd.Dir = runDir
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -238,6 +243,13 @@ func (m *Manager) startLocked(id string, in *instance, s Settings) error {
 		}
 	}()
 	return nil
+}
+
+// profileDataDir returns a stable, traversal-safe working directory for one
+// Psiphon profile. Psiphon uses the process working directory as its data root.
+func profileDataDir(binDir, id string) string {
+	profileHash := sha256.Sum256([]byte(id))
+	return filepath.Join(binDir, "aether-data", hex.EncodeToString(profileHash[:]))
 }
 
 func (m *Manager) stopLocked(in *instance) {
