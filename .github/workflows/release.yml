@@ -420,3 +420,43 @@ jobs:
           fi
 
           retry gh release upload dev-latest dev-artifacts/*.tar.gz dev-artifacts/*.zip dev-artifacts/*.sha256 --clobber
+
+  # =================================
+  #  Publish installable Aether test build
+  # =================================
+  publish-aether-test:
+    name: Publish Aether multi-profile test build
+    needs: [build, build-windows]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/aether-multi-profile'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Publish test pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TAG="aether-multi-profile-test"
+          git tag -f "$TAG" "$COMMIT"
+          git push -f origin "refs/tags/$TAG"
+          NOTES="Experimental installable build for Aether multi-profile testing.
+
+          Source branch: fix/aether-multi-profile
+          Commit: $COMMIT
+          This is a test build, not a stable release."
+          if ! gh release edit "$TAG" --prerelease --latest=false --title "Aether multi-profile test build" --notes "$NOTES"; then
+            gh release create "$TAG" --prerelease --latest=false --target "$COMMIT" --title "Aether multi-profile test build" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" release-artifacts/*.tar.gz release-artifacts/*.zip release-artifacts/*.sha256 --clobber
+
