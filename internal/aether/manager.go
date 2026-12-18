@@ -2,6 +2,8 @@ package aether
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"context"
 	"fmt"
 	"io"
@@ -165,10 +167,28 @@ func (m *Manager) startLocked(id string, in *instance, s Settings) error {
 	cmd := exec.CommandContext(context.Background(), binPath, s.Args()...)
 
 	// Aether runs psiphon-tunnel-core itself by name; make the bin folder
-	// discoverable and run from it so the core finds pt/ beside its binary.
+	// discoverable on PATH so the core finds pt/ beside its binary, regardless
+	// of the working directory each instance actually runs from.
 	binDir, _ := filepath.Abs(config.GetBinFolderPath())
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Keep the binary directory as the working directory for the normal
+	// Aether tunnel. Some Aether builds resolve runtime resources relative to
+	// the current directory; changing it can leave the SOCKS listener alive
+	// while tunnel establishment fails.
 	cmd.Dir = binDir
+
+	// Psiphon stores its BoltDB datastore and notices relative to the current
+	// working directory. Only Psiphon profiles need an isolated data root;
+	// otherwise concurrent profiles would contend for one database lock.
+	if s.Psiphon.enabled() {
+		runDir := profileDataDir(binDir, id)
+		if err := os.MkdirAll(runDir, 0o700); err != nil {
+			in.lastErr = fmt.Sprintf("create aether run dir %s: %v", runDir, err)
+			return fmt.Errorf("%s", in.lastErr)
+		}
+		cmd.Dir = runDir
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -223,6 +243,13 @@ func (m *Manager) startLocked(id string, in *instance, s Settings) error {
 		}
 	}()
 	return nil
+}
+
+// profileDataDir returns a stable, traversal-safe working directory for one
+// Psiphon profile. Psiphon uses the process working directory as its data root.
+func profileDataDir(binDir, id string) string {
+	profileHash := sha256.Sum256([]byte(id))
+	return filepath.Join(binDir, "aether-data", hex.EncodeToString(profileHash[:]))
 }
 
 func (m *Manager) stopLocked(in *instance) {

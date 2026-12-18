@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - feat/aether-core
+      - fix/aether-multi-profile
   workflow_dispatch:
 
 permissions:

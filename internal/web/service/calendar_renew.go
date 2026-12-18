@@ -69,27 +69,52 @@ func nextWeeklyRenewal(from time.Time, weekday int, loc *time.Location) time.Tim
 	return from
 }
 
-// Find the first valid instant of a local date: Date can pick a repeated
-// midnight or normalize a nonexistent midnight into the preceding day.
+// Find the start of a local date. Do this backwards from local noon rather
+// than binary-searching a +/-24h window: when midnight is repeated, the local
+// date briefly moves backwards and the date predicate is not monotonic. Starting
+// at noon and walking backwards finds the last entry into the date (the second
+// midnight when it is repeated). A missing midnight is handled naturally: the
+// returned instant is the first valid time on that date.
 func localCalendarDateStart(date time.Time, loc *time.Location) (time.Time, bool) {
 	localDate := func(at time.Time) time.Time {
 		local := at.In(loc)
 		return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	}
-	candidate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
-	if localDate(candidate).Equal(date) && localDate(candidate.Add(-time.Second)).Before(date) {
-		return candidate, true
+
+	noon := time.Date(date.Year(), date.Month(), date.Day(), 12, 0, 0, 0, loc)
+	if !localDate(noon).Equal(date) {
+		// The entire local date was skipped by a date-line change.
+		return time.Time{}, false
 	}
-	low, high := candidate.Unix()-86400, candidate.Unix()+86400
-	for low < high {
+
+	inside := noon.Unix()
+	const maxLookback = 48 * time.Hour
+	var outside int64
+	found := false
+	for step := time.Hour; step <= maxLookback; step += time.Hour {
+		probe := inside - int64(step/time.Second)
+		if localDate(time.Unix(probe, 0)).Before(date) {
+			outside = probe
+			found = true
+			break
+		}
+	}
+	if !found {
+		return time.Time{}, false
+	}
+
+	// outside is before the date and inside is on it. This bounded interval
+	// contains the final transition into the date, even with repeated midnight.
+	low, high := outside, inside
+	for low+1 < high {
 		mid := low + (high-low)/2
 		if localDate(time.Unix(mid, 0)).Before(date) {
-			low = mid + 1
+			low = mid
 		} else {
 			high = mid
 		}
 	}
-	start := time.Unix(low, 0).In(loc)
+	start := time.Unix(high, 0).In(loc)
 	return start, localDate(start).Equal(date)
 }
 

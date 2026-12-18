@@ -23,7 +23,7 @@ async function fetchProfiles(): Promise<AetherProfileOption[]> {
 // Lightweight list of Aether profiles for the inbound form's egress selector.
 export function useAetherProfiles() {
   const query = useQuery({
-    queryKey: keys.aether.status(),
+    queryKey: keys.aether.profilesLite(),
     queryFn: fetchProfiles,
     retry: false,
     staleTime: 30 * 1000,
